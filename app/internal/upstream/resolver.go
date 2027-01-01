@@ -142,10 +142,12 @@ type Options struct {
 	// Logger receives endpoint up/down transition logs. Nil disables logging.
 	Logger *slog.Logger
 	// OnChange is invoked on every endpoint health transition (and on the first
-	// known result per endpoint), for metrics. It must be non-blocking.
+	// known result per endpoint), for metrics. It must be non-blocking and safe
+	// for concurrent calls across endpoints.
 	OnChange func(ep Endpoint, healthy bool)
 	// Probe overrides the default connect-level probe. The default dials the
 	// endpoint (completing the TLS handshake for TLS endpoints) and closes it.
+	// Overrides must honor the context and support concurrent calls.
 	Probe func(ctx context.Context, ep Endpoint) error
 	// ResponseHeaderTimeout bounds the wait for upstream response headers on
 	// ordinary requests. Zero uses defaultResponseHeaderTimeout (30s); negative
@@ -295,8 +297,8 @@ func (rt endpointRoundTripper) RoundTrip(req *http.Request) (*http.Response, err
 	return rt.state.transportFor(req).RoundTrip(rt.state.ep.requestWithBasePath(req))
 }
 
-// CheckReachable probes every endpoint once, seeding their health state, and
-// returns nil when at least one endpoint answers. When all endpoints fail it
+// CheckReachable probes every endpoint concurrently, seeding their health state,
+// and returns nil when at least one endpoint answers. When all endpoints fail it
 // returns an aggregated error naming each unreachable endpoint. This lets a
 // multi-endpoint failover set boot as long as one daemon responds, while a
 // fully dark upstream still fails fast at startup.
@@ -304,21 +306,16 @@ func (r *Resolver) CheckReachable(ctx context.Context) error {
 	if len(r.states) == 0 {
 		return ErrNoEndpoints
 	}
-	reachable := false
-	failures := make([]string, 0, len(r.states))
-	for _, s := range r.states {
-		pctx, cancel := context.WithTimeout(ctx, r.timeout)
-		err := r.probe(pctx, s.ep)
-		cancel()
-		r.setHealth(ctx, s, err == nil)
+	errs := make([]error, len(r.states))
+	r.probeEndpoints(ctx, errs)
+	for _, err := range errs {
 		if err == nil {
-			reachable = true
-			continue
+			return nil
 		}
-		failures = append(failures, fmt.Sprintf("%s: %v", s.ep.String(), err))
 	}
-	if reachable {
-		return nil
+	failures := make([]string, 0, len(r.states))
+	for i, err := range errs {
+		failures = append(failures, fmt.Sprintf("%s: %v", r.states[i].ep.String(), err))
 	}
 	return fmt.Errorf("no upstream endpoint reachable: %s", strings.Join(failures, "; "))
 }
@@ -562,20 +559,24 @@ func (r *Resolver) probeAll(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	// Probe every endpoint concurrently so the tick's wall-clock cost is the
-	// slowest single probe, not the sum across endpoints — a stalled daemon no
-	// longer delays the health update for the others. setHealth is mutex-guarded,
-	// so the concurrent result reporting is safe. Endpoint count is small (an HA
-	// set), so this is a bounded fan-out, not an unbounded goroutine spawn.
+	r.probeEndpoints(ctx, nil)
+}
+
+// probeEndpoints runs one concurrent probe per configured endpoint so a stalled
+// daemon cannot spend the shared deadline before the other probes start. When
+// errs is supplied, each probe writes to its own slot in configuration order.
+func (r *Resolver) probeEndpoints(ctx context.Context, errs []error) {
 	var wg sync.WaitGroup
-	for _, s := range r.states {
-		wg.Add(1)
-		go func(s *endpointState) {
-			defer wg.Done()
+	for i, s := range r.states {
+		wg.Go(func() {
 			pctx, cancel := context.WithTimeout(ctx, r.timeout)
 			defer cancel()
-			r.setHealth(pctx, s, r.probe(pctx, s.ep) == nil)
-		}(s)
+			err := r.probe(pctx, s.ep)
+			if errs != nil {
+				errs[i] = err
+			}
+			r.setHealth(pctx, s, err == nil)
+		})
 	}
 	wg.Wait()
 }

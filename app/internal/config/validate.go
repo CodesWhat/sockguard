@@ -674,6 +674,10 @@ func validateAdmin(cfg *Config, mode validateMode) []string {
 	if cfg.Metrics.Enabled && cfg.Admin.PolicyVersionPath == cfg.Metrics.Path {
 		errs = append(errs, fmt.Sprintf("admin.policy_version_path must not equal metrics.path when both endpoints are enabled, got %q", cfg.Admin.PolicyVersionPath))
 	}
+	if cfg.Health.Readiness.Enabled && !cfg.Admin.Listen.Configured() &&
+		path.Clean(cfg.Admin.PolicyVersionPath) == path.Clean(cfg.Health.Readiness.Path) {
+		errs = append(errs, fmt.Sprintf("admin.policy_version_path must not equal health.readiness.path on a shared listener, got %q", cfg.Admin.PolicyVersionPath))
+	}
 	errs = append(errs, validateAdminListener(cfg, mode)...)
 	errs = append(errs, validateAdminMountOn(cfg)...)
 	return errs

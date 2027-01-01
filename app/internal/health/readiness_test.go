@@ -3,6 +3,7 @@ package health
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -65,6 +66,31 @@ func TestProbeUpstreamAPI(t *testing.T) {
 		status, err := probeUpstreamAPI(context.Background(), dockerclient.New(sock))
 		if err == nil || status != "unreachable" {
 			t.Fatalf("got (%q, %v), want (unreachable, non-nil err)", status, err)
+		}
+	})
+
+	t.Run("truncated 2xx is unreachable", func(t *testing.T) {
+		t.Parallel()
+		sock := startUnixUpstream(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "100")
+			_, _ = io.WriteString(w, "[")
+		}))
+		status, err := probeUpstreamAPI(t.Context(), dockerclient.New(sock))
+		if status != "unreachable" || !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("got (%q, %v), want (unreachable, unexpected EOF)", status, err)
+		}
+	})
+
+	t.Run("truncated non-2xx reports status", func(t *testing.T) {
+		t.Parallel()
+		sock := startUnixUpstream(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Length", "100")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = io.WriteString(w, "unavailable")
+		}))
+		status, err := probeUpstreamAPI(t.Context(), dockerclient.New(sock))
+		if status != "unreachable" || err == nil || !strings.Contains(err.Error(), "returned status 503") {
+			t.Fatalf("got (%q, %v), want (unreachable, upstream status 503)", status, err)
 		}
 	})
 
@@ -175,6 +201,29 @@ func TestNewReadinessMonitorProbesAPIEndToEnd(t *testing.T) {
 	m.Handler()(rec, httptest.NewRequest(http.MethodGet, "/ready", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+}
+
+func TestReadinessMonitorTimesOutReadingUpstreamBody(t *testing.T) {
+	t.Parallel()
+	sock := startUnixUpstream(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "[")
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			t.Errorf("flush upstream response: %v", err)
+			return
+		}
+		<-r.Context().Done()
+	}))
+	m := NewReadinessMonitor(sock, time.Now(), testLogger(), time.Second)
+	rec := httptest.NewRecorder()
+	m.Handler()(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ready", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want %d. Body: %s", rec.Code, http.StatusServiceUnavailable, rec.Body)
+	}
+	if !strings.Contains(rec.Body.String(), `"upstream":"unreachable"`) {
+		t.Fatalf("body = %s, want upstream unreachable", rec.Body)
 	}
 }
 

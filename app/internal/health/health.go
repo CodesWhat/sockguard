@@ -666,9 +666,12 @@ func probeUpstreamAPI(ctx context.Context, client *http.Client) (string, error) 
 	}
 	defer resp.Body.Close()
 	// Drain the body so the keep-alive connection can be reused by the next probe.
-	_, _ = io.Copy(io.Discard, resp.Body)
+	_, err = io.Copy(io.Discard, resp.Body)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return upstreamStatusUnreachable, fmt.Errorf("upstream /containers/json returned status %d", resp.StatusCode)
+	}
+	if err != nil {
+		return upstreamStatusUnreachable, fmt.Errorf("read upstream /containers/json response: %w", err)
 	}
 	return upstreamStatusReady, nil
 }

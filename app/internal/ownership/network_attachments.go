@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/bodycodec"
@@ -123,82 +122,57 @@ func serveNetworkReadOwned(logger *slog.Logger, next http.Handler, w http.Respon
 }
 
 func (o *ownerFilterWriter) flushNetworkAttachments(ctx context.Context, opts Options, inspectResource func(context.Context, dockerresource.Kind, string) (map[string]string, bool, error)) error {
-	if o.statusCode == http.StatusNotModified {
-		return errNotModifiedUnfilterable
-	}
-	if o.statusCode == http.StatusNoContent {
-		o.underlying.WriteHeader(o.statusCode)
-		o.headerWritten = true
-		return nil
-	}
-	if o.statusCode < http.StatusOK || o.statusCode >= http.StatusMultipleChoices {
-		o.underlying.WriteHeader(o.statusCode)
-		o.headerWritten = true
-		_, err := o.underlying.Write(o.body.Bytes())
-		return err
-	}
-	body, err := bodycodec.Bytes(o.underlying.Header(), o.body.Bytes(), filter.ResponseBodyLimit())
-	if err != nil {
-		return err
-	}
-
-	// lookup is one membership inspect. Labels an earlier layer already left on
-	// the request are reused without dialing, so they cost nothing; any other
-	// lookup spends one of the request's membership lookups first. A lookup that
-	// succeeds leaves its labels on the request for the visibility layer, which
-	// narrows the same response after this one, and for a container its name,
-	// image and network metadata too; a failed one leaves nothing.
-	memberCtx := withMemberAttributes(ctx)
-	lookup := func(kind dockerresource.Kind, identifier string) (map[string]string, bool, error) {
-		meta := logging.Meta(ctx)
-		if _, _, recorded := meta.InspectedLabels(string(kind), identifier); !recorded {
-			if err := lookupbudget.Charge(ctx); err != nil {
+	_, err := o.flushRewritten(func(body []byte) ([]byte, []string, error) {
+		// lookup is one membership inspect. Labels an earlier layer already left on
+		// the request are reused without dialing, so they cost nothing; any other
+		// lookup spends one of the request's membership lookups first. A lookup that
+		// succeeds leaves its labels on the request for the visibility layer, which
+		// narrows the same response after this one, and for a container its name,
+		// image and network metadata too; a failed one leaves nothing.
+		memberCtx := withMemberAttributes(ctx)
+		lookup := func(kind dockerresource.Kind, identifier string) (map[string]string, bool, error) {
+			meta := logging.Meta(ctx)
+			if _, _, recorded := meta.InspectedLabels(string(kind), identifier); !recorded {
+				if err := lookupbudget.Charge(ctx); err != nil {
+					return nil, false, err
+				}
+			}
+			labels, found, err := inspectResource(memberCtx, kind, identifier)
+			if err != nil {
 				return nil, false, err
 			}
+			meta.RecordInspectedLabels(string(kind), identifier, labels, found)
+			return labels, found, nil
 		}
-		labels, found, err := inspectResource(memberCtx, kind, identifier)
-		if err != nil {
-			return nil, false, err
-		}
-		meta.RecordInspectedLabels(string(kind), identifier, labels, found)
-		return labels, found, nil
-	}
-	memo := make(map[string]bool)
-	owned := func(id string) (bool, error) {
-		if v, ok := memo[id]; ok {
+		memo := make(map[string]bool)
+		owned := func(id string) (bool, error) {
+			if v, ok := memo[id]; ok {
+				return v, nil
+			}
+			labels, found, err := lookup(dockerresource.KindContainer, id)
+			if err != nil {
+				return false, err
+			}
+			v := found && len(labels) > 0 && labels[opts.LabelKey] == opts.Owner
+			memo[id] = v
 			return v, nil
 		}
-		labels, found, err := lookup(dockerresource.KindContainer, id)
-		if err != nil {
-			return false, err
-		}
-		v := found && len(labels) > 0 && labels[opts.LabelKey] == opts.Owner
-		memo[id] = v
-		return v, nil
-	}
-	serviceMemo := make(map[string]bool)
-	ownedService := func(name string) (bool, error) {
-		if v, ok := serviceMemo[name]; ok {
+		serviceMemo := make(map[string]bool)
+		ownedService := func(name string) (bool, error) {
+			if v, ok := serviceMemo[name]; ok {
+				return v, nil
+			}
+			labels, found, err := lookup(dockerresource.KindService, name)
+			if err != nil {
+				return false, err
+			}
+			v := found && len(labels) > 0 && labels[opts.LabelKey] == opts.Owner
+			serviceMemo[name] = v
 			return v, nil
 		}
-		labels, found, err := lookup(dockerresource.KindService, name)
-		if err != nil {
-			return false, err
-		}
-		v := found && len(labels) > 0 && labels[opts.LabelKey] == opts.Owner
-		serviceMemo[name] = v
-		return v, nil
-	}
-	filtered, err := narrowNetworkAttachments(body, owned, ownedService)
-	if err != nil {
-		return err
-	}
-
-	responsefilter.ClearUpstreamRepresentationHeaders(o.underlying.Header())
-	o.underlying.Header().Set("Content-Length", strconv.Itoa(len(filtered)))
-	o.underlying.WriteHeader(o.statusCode)
-	o.headerWritten = true
-	_, err = o.underlying.Write(filtered)
+		filtered, err := narrowNetworkAttachments(body, owned, ownedService)
+		return filtered, nil, err
+	})
 	return err
 }
 

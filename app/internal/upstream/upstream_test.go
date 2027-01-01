@@ -2020,25 +2020,79 @@ func TestResolver_CheckReachable_OneReachable_Succeeds(t *testing.T) {
 	}
 }
 
+func TestResolver_CheckReachable_StalledPrimary(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		endpoints := []Endpoint{
+			{Name: "primary", Network: "unix", Address: "/tmp/primary.sock"},
+			{Name: "fallback", Network: "unix", Address: "/tmp/fallback.sock"},
+		}
+		r, err := New(endpoints, Options{
+			Timeout: 2 * time.Second,
+			Probe: func(ctx context.Context, ep Endpoint) error {
+				if ep.Name == "primary" {
+					<-ctx.Done()
+				}
+				return ctx.Err()
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if err := r.CheckReachable(ctx); err != nil {
+			t.Fatalf("CheckReachable missed healthy fallback: %v", err)
+		}
+		for i, s := range r.states {
+			if !s.known.Load() || s.healthy.Load() != (i == 1) {
+				t.Errorf("endpoint %s: known=%v healthy=%v", s.ep.Name, s.known.Load(), s.healthy.Load())
+			}
+		}
+		if got := r.Active().Name; got != "fallback" {
+			t.Errorf("Active().Name = %q, want fallback", got)
+		}
+	})
+}
+
 func TestResolver_CheckReachable_AllDown_Errors(t *testing.T) {
 	t.Parallel()
-	r, err := New([]Endpoint{
-		{Name: "a", Network: "unix", Address: "/tmp/a.sock"},
-		{Name: "b", Network: "unix", Address: "/tmp/b.sock"},
-	}, Options{Probe: probeAlways(errors.New("connection refused")), Interval: -1})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	err = r.CheckReachable(context.Background())
-	if err == nil {
-		t.Fatal("CheckReachable: nil error, want failure when all endpoints are down")
-	}
-	// Aggregated error should name both unreachable endpoints.
-	for _, name := range []string{"a", "b"} {
-		if !strings.Contains(err.Error(), name) {
-			t.Errorf("error %q does not mention endpoint %q", err.Error(), name)
+	synctest.Test(t, func(t *testing.T) {
+		endpoints := []Endpoint{
+			{Name: "a", Network: "unix", Address: "/tmp/a.sock"},
+			{Name: "b", Network: "unix", Address: "/tmp/b.sock"},
 		}
-	}
+		secondFinished := make(chan struct{})
+		r, err := New(endpoints, Options{
+			Probe: func(ctx context.Context, ep Endpoint) error {
+				if ep.Name == "a" {
+					select {
+					case <-secondFinished:
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+				}
+				return errors.New("connection refused")
+			},
+			OnChange: func(ep Endpoint, _ bool) {
+				if ep.Name == "b" {
+					close(secondFinished)
+				}
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := fmt.Sprintf("no upstream endpoint reachable: %s: connection refused; %s: connection refused", endpoints[0], endpoints[1])
+		if err := r.CheckReachable(t.Context()); err == nil || err.Error() != want {
+			t.Errorf("CheckReachable = %v, want %q", err, want)
+		}
+		for _, s := range r.states {
+			if !s.known.Load() || s.healthy.Load() {
+				t.Errorf("endpoint %s: known=%v healthy=%v, want known and unhealthy", s.ep.Name, s.known.Load(), s.healthy.Load())
+			}
+		}
+	})
 }
 
 // ── demote: request-scoped errors must not flap a healthy endpoint ──────────────

@@ -4,7 +4,7 @@ package ratelimit
 // package. Tests here cover:
 //   - BenchmarkLimiterAllowNParallel: many-client parallel throughput (lock
 //     contention / sync.Map cost under realistic workload)
-//   - BenchmarkLimiterAllowNHot: single-client warm-bucket throughput
+//   - BenchmarkLimiterAllowNHot: warm-bucket admissions and refusals
 //   - TestLimiterStop_MidFlightRace: Limiter.Stop() called while concurrent
 //     AllowN calls are in-flight — asserts no panic and no goroutine leak.
 
@@ -75,26 +75,55 @@ func BenchmarkLimiterAllowNParallelOneProfile(b *testing.B) {
 // ---------------------------------------------------------------------------
 // BenchmarkLimiterAllowNHot
 //
-// Single client hammered repeatedly — exercises the warm-bucket case
-// (sync.Map Load + bucket.AllowN with tokens available). This is the
-// steady-state p50 workload for a well-behaved single caller.
+// Measure admissions and refusals for one client with a warm bucket.
 // ---------------------------------------------------------------------------
 
 func BenchmarkLimiterAllowNHot(b *testing.B) {
-	// 65535 = MaxPackedBurst; larger sentinels truncate in the packed encoding.
-	// At ~tens of ns per call the bucket drains quickly, so most iterations
-	// measure the deny branch — which is also the allocation-free path this
-	// benchmark guards.
-	l := newLimiterWithClock(65535, 65535, time.Now)
-	defer l.Stop()
+	const client = "hot-client"
+	b.Run("admitted", func(b *testing.B) {
+		const batchSize = 32 * 1024
+		const fullBucket = uint32(MaxPackedBurst) << packedFracBits
+		l := newLimiterWithClock(MaxPackedBurst, MaxPackedBurst, time.Now)
+		defer l.Stop()
+		if ok, _ := l.AllowN(client, 1); !ok {
+			b.Fatal("warm-up request denied")
+		}
+		value, _ := l.buckets.Load(client)
+		bkt := value.(*bucket)
 
-	// Warm the bucket.
-	l.AllowN("hot-client", 1) //nolint:errcheck
+		b.ReportAllocs()
+		batchRemaining := batchSize
+		for b.Loop() {
+			if batchRemaining == 0 {
+				b.StopTimer()
+				// Refill the existing bucket without measuring setup work.
+				bkt.state.Store(packState(fullBucket, unpackMS(bkt.state.Load())))
+				batchRemaining = batchSize
+				b.StartTimer()
+			}
+			if ok, _ := l.AllowN(client, 1); !ok {
+				b.Fatal("warm bucket denied a request before its batch ended")
+			}
+			batchRemaining--
+		}
+	})
 
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		l.AllowN("hot-client", 1) //nolint:errcheck
-	}
+	b.Run("saturated", func(b *testing.B) {
+		// Keep the real clock in the measured path, with a refill rate of
+		// one token per 18 hours so the bucket stays empty.
+		l := newLimiterWithClock(1/float64(packedFracScale), MaxPackedBurst, time.Now)
+		defer l.Stop()
+		if ok, _ := l.AllowN(client, MaxPackedBurst); !ok {
+			b.Fatal("could not drain the new bucket")
+		}
+
+		b.ReportAllocs()
+		for b.Loop() {
+			if ok, _ := l.AllowN(client, 1); ok {
+				b.Fatal("saturated bucket admitted a request")
+			}
+		}
+	})
 }
 
 // ---------------------------------------------------------------------------
