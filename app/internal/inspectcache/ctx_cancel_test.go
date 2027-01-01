@@ -3,8 +3,10 @@ package inspectcache
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -62,4 +64,110 @@ func TestLookupWaiterHonorsContextCancellation(t *testing.T) {
 	if err != nil || !found || labels["k"] != "v" {
 		t.Fatalf("post-release Lookup = %v, %v, %v; want cached value", labels, found, err)
 	}
+}
+
+func TestLookupRetriesAfterResolvingCallerEnds(t *testing.T) {
+	t.Parallel()
+
+	disconnect := errors.New("client disconnected")
+	tests := []struct {
+		name string
+		ctx  func(context.Context) (context.Context, context.CancelFunc)
+		end  func(context.CancelFunc)
+		want error
+	}{
+		{
+			name: "cancellation with cause",
+			ctx: func(ctx context.Context) (context.Context, context.CancelFunc) {
+				ctx, cancel := context.WithCancelCause(ctx)
+				return ctx, func() { cancel(disconnect) }
+			},
+			end:  func(cancel context.CancelFunc) { cancel() },
+			want: disconnect,
+		},
+		{
+			name: "deadline",
+			ctx: func(ctx context.Context) (context.Context, context.CancelFunc) {
+				return context.WithTimeout(ctx, time.Second)
+			},
+			end:  func(context.CancelFunc) { time.Sleep(time.Second) },
+			want: context.DeadlineExceeded,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := tc.ctx(t.Context())
+				defer cancel()
+				release := make(chan struct{})
+				calls := 0
+				cache := New(0, DefaultMaxSize, time.Now, func(ctx context.Context, _, _ string) (string, bool, error) {
+					calls++
+					if calls == 1 {
+						<-ctx.Done()
+						return "", false, fmt.Errorf("inspect: %w", context.Cause(ctx))
+					}
+					<-release
+					return "resolved", true, nil
+				})
+
+				go func() {
+					if _, found, err := cache.Lookup(ctx, "container", "abc"); found || !errors.Is(err, tc.want) {
+						t.Errorf("first Lookup = found %v, err %v; want not found and %v", found, err, tc.want)
+					}
+				}()
+				synctest.Wait()
+				for range 2 {
+					go func() {
+						got, found, err := cache.Lookup(t.Context(), "container", "abc")
+						if got != "resolved" || !found || err != nil {
+							t.Errorf("waiter Lookup = %q, %v, %v; want resolved value", got, found, err)
+						}
+					}()
+				}
+				synctest.Wait()
+				tc.end(cancel)
+				synctest.Wait()
+				close(release)
+				synctest.Wait()
+
+				if calls != 2 {
+					t.Errorf("resolver calls = %d, want one original and one shared replacement", calls)
+				}
+				if _, _, err := cache.Lookup(t.Context(), "container", "abc"); err != nil || calls != 3 {
+					t.Errorf("later Lookup err = %v, calls = %d; want fresh lookup with nil error", err, calls)
+				}
+			})
+		})
+	}
+}
+
+func TestLookupSharesResolverErrorWhileResolvingCallerIsLive(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		calls := 0
+		// A transport can return a context error even though the caller remains live.
+		upstreamErr := fmt.Errorf("inspect: %w", context.DeadlineExceeded)
+		cache := New(0, DefaultMaxSize, time.Now, func(context.Context, string, string) (string, bool, error) {
+			calls++
+			<-release
+			return "", false, upstreamErr
+		})
+		lookup := func() {
+			if _, found, err := cache.Lookup(t.Context(), "container", "abc"); found || !errors.Is(err, upstreamErr) {
+				t.Errorf("Lookup = found %v, err %v; want shared upstream error", found, err)
+			}
+		}
+		go lookup()
+		synctest.Wait()
+		go lookup()
+		synctest.Wait()
+		close(release)
+		synctest.Wait()
+		if calls != 1 {
+			t.Errorf("resolver calls = %d, want one shared lookup", calls)
+		}
+	})
 }

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/codeswhat/sockguard/v3/app/internal/dockerfilters"
@@ -524,6 +525,45 @@ func TestMiddlewareUpstreamInspectNetworkFailure(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "visibility policy lookup failed") {
 		t.Fatalf("body = %s, want visibility lookup failure", rec.Body.String())
 	}
+}
+
+func TestMiddlewareInspectRecoversFromOtherRequestCancellation(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		attempts := 0
+		client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			attempts++
+			if attempts == 1 {
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(`{"Config":{"Labels":{"tier":"prod"}}}`)),
+			}, nil
+		})}
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		handler := middlewareWithDeps(logger, Options{
+			VisibleResourceLabels: []string{"tier=prod"},
+		}, newVisibilityDepsClient(client))(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		const target = "/v1.53/containers/abc123/json"
+		firstContext, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		first, second := httptest.NewRecorder(), httptest.NewRecorder()
+		go handler.ServeHTTP(first, httptest.NewRequestWithContext(firstContext, http.MethodGet, target, nil))
+		synctest.Wait()
+		go handler.ServeHTTP(second, httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil))
+		synctest.Wait()
+
+		cancel()
+		synctest.Wait()
+		if second.Code != http.StatusNoContent || attempts != 2 {
+			t.Errorf("live request status = %d, inspect attempts = %d; want %d and two attempts", second.Code, attempts, http.StatusNoContent)
+		}
+	})
 }
 
 func TestVisibilityInspectTimeout(t *testing.T) {

@@ -66,6 +66,48 @@ func TestValidateAdminRejectsPolicyVersionPathConflictWithMetrics(t *testing.T) 
 	}
 }
 
+func TestValidateAdminPolicyVersionPathConflictWithReadiness(t *testing.T) {
+	t.Parallel()
+	const versionPath = "/admin/policy/version"
+	tests := []struct {
+		name              string
+		readinessPath     string
+		disableAdmin      bool
+		disableReadiness  bool
+		dedicatedListener bool
+		wantConflict      bool
+	}{
+		{name: "same path", readinessPath: versionPath, wantConflict: true},
+		{name: "equivalent path", readinessPath: versionPath + "/", wantConflict: true},
+		{name: "different paths", readinessPath: "/ready"},
+		{name: "admin disabled", readinessPath: versionPath, disableAdmin: true},
+		{name: "readiness disabled", readinessPath: versionPath, disableReadiness: true},
+		{name: "dedicated admin listener", readinessPath: versionPath, dedicatedListener: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := Defaults()
+			cfg.Admin.Enabled = !tt.disableAdmin
+			cfg.Admin.PolicyVersionPath = versionPath
+			cfg.Health.Readiness.Enabled = !tt.disableReadiness
+			cfg.Health.Readiness.Path = tt.readinessPath
+			if tt.dedicatedListener {
+				cfg.Admin.Listen.Socket = "/tmp/sockguard-admin.sock"
+			}
+			err := Validate(&cfg)
+			const conflict = "admin.policy_version_path must not equal health.readiness.path"
+			if tt.wantConflict {
+				if err == nil || !strings.Contains(err.Error(), conflict) {
+					t.Fatalf("Validate() = %v, want %q", err, conflict)
+				}
+			} else if err != nil {
+				t.Fatalf("Validate() = %v, want nil", err)
+			}
+		})
+	}
+}
+
 func TestValidateAdminRejectsRelativePath(t *testing.T) {
 	cfg := Defaults()
 	cfg.Admin.Enabled = true

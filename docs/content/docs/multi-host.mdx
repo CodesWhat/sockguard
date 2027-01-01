@@ -48,7 +48,7 @@ upstream:
 
 ## HA failover with two endpoints
 
-List endpoints in priority order. Sockguard picks the first healthy one and routes all traffic through it. If that endpoint fails a health probe or a request dial, it is demoted and the next healthy endpoint takes over.
+List endpoints in priority order. At startup, Sockguard checks reachability in parallel so a slow primary doesn't use up the time available to probe the fallback. Sockguard picks the first healthy one and routes all traffic through it. If that endpoint fails a health probe or a request dial, it is demoted and the next healthy endpoint takes over.
 
 ```yaml filename="sockguard.yaml"
 upstream:

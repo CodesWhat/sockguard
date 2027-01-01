@@ -3,6 +3,7 @@ package inspectcache
 import (
 	"container/list"
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -29,10 +30,11 @@ type entryNode[V any] struct {
 }
 
 type lookup[V any] struct {
-	done  chan struct{}
-	value V
-	found bool
-	err   error
+	done           chan struct{}
+	value          V
+	found          bool
+	err            error
+	callerCanceled bool
 }
 
 type key struct {
@@ -90,8 +92,9 @@ func New[V any](
 }
 
 // Lookup returns the cached value for a resource when it is still fresh and
-// shares any in-flight miss with concurrent callers. Errors and not-found
-// results are never cached (only found results are memoized).
+// shares any in-flight miss with concurrent callers. If the resolving
+// caller's context causes the lookup to fail, live waiters retry together.
+// Errors and not-found results are never cached.
 //
 // Reference-typed values (maps, pointers) are shared with the cache and any
 // concurrent waiter — they MUST NOT be mutated by the caller. Each lookup is
@@ -99,28 +102,32 @@ func New[V any](
 // has held since the cache was introduced; dropping the defensive clones
 // trades 1–2 allocs per call for that invariant.
 func (c *Cache[V]) Lookup(ctx context.Context, kind, identifier string) (V, bool, error) {
-	now := c.now()
 	cacheKey := key{endpoint: upstream.PinnedEndpoint(ctx), kind: kind, identifier: identifier}
-
-	c.mu.Lock()
-	if elem, ok := c.entries[cacheKey]; ok {
-		node := elem.Value.(*entryNode[V])
-		if now.Sub(node.entry.at) < c.ttl {
-			value, found := node.entry.value, node.entry.found
-			c.mu.Unlock()
-			return value, found, nil
+	for {
+		now := c.now()
+		c.mu.Lock()
+		if elem, ok := c.entries[cacheKey]; ok {
+			node := elem.Value.(*entryNode[V])
+			if now.Sub(node.entry.at) < c.ttl {
+				value, found := node.entry.value, node.entry.found
+				c.mu.Unlock()
+				return value, found, nil
+			}
 		}
-	}
-	if call, ok := c.inFlight[cacheKey]; ok {
+		call, ok := c.inFlight[cacheKey]
+		if !ok {
+			break
+		}
 		c.mu.Unlock()
-		// Honor the waiter's own context: the in-flight resolve runs on the
-		// FIRST caller's context, so a slow upstream inspect must not pin
-		// every coalesced waiter past its own deadline/cancellation. The
-		// resolve itself continues (and may still populate the cache for
-		// future callers); only this waiter gives up.
 		select {
 		case <-call.done:
-			return call.value, call.found, call.err
+			if !call.callerCanceled {
+				return call.value, call.found, call.err
+			}
+			if err := ctx.Err(); err != nil {
+				var zero V
+				return zero, false, err
+			}
 		case <-ctx.Done():
 			var zero V
 			return zero, false, ctx.Err()
@@ -131,6 +138,8 @@ func (c *Cache[V]) Lookup(ctx context.Context, kind, identifier string) (V, bool
 	c.mu.Unlock()
 
 	value, found, err := c.resolve(ctx, kind, identifier)
+	ctxErr := ctx.Err()
+	callerCanceled := ctxErr != nil && (errors.Is(err, ctxErr) || errors.Is(err, context.Cause(ctx)))
 
 	c.mu.Lock()
 	// Only memoize positive (found) results, and only when the cache was
@@ -156,6 +165,7 @@ func (c *Cache[V]) Lookup(ctx context.Context, kind, identifier string) (V, bool
 	call.value = value
 	call.found = found
 	call.err = err
+	call.callerCanceled = callerCanceled
 	close(call.done)
 	c.mu.Unlock()
 

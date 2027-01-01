@@ -478,6 +478,11 @@ fi
     assert.match(docs, /cosign verify-blob \\\s+--bundle/u);
   });
 
+  it("checks archive hashes only after verifying the signed list", () => {
+    const docs = readFileSync(resolve(repoRoot, "docs/content/docs/verification.mdx"), "utf8");
+    assert.match(docs, /"checksums\.txt" &&\s+sha256sum --check --ignore-missing checksums\.txt/u);
+  });
+
   it("documents the v1.7.2 release-asset exception", () => {
     const docs = readFileSync(resolve(repoRoot, "docs/content/docs/verification.mdx"), "utf8");
     const normalizedDocs = docs.replaceAll(/\s+/gu, " ");

@@ -527,7 +527,9 @@ a machine-readable report. The same flag works with `approvals list`,
 `approvals show` and `credential new`. Existing scripts can keep using
 `--json` or, for `credential new`, `--format json`. For readiness, enable `health.readiness.enabled`
 and require HTTP 200 from the running deployment's readiness endpoint
-(`/ready` by default).
+(`/ready` by default). The upstream must finish sending its response before
+the probe deadline. A timeout or truncated response makes the probe fail even
+if Docker sent HTTP 200.
 
 <hr>
 
