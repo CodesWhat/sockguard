@@ -806,11 +806,15 @@ func (h *blockingHandler) WithGroup(string) slog.Handler      { return h }
 
 func TestEnqueueDoesNotBlockOnSlowLogSink(t *testing.T) {
 	h := newBlockingHandler()
-	t.Cleanup(func() { close(h.release) })
+	defer close(h.release)
 	hold := make(chan struct{})
-	t.Cleanup(func() { close(hold) })
+	defer close(hold)
+	collectorEntered := make(chan struct{})
 	// A hanging collector pins the worker so the one-slot queue stays full.
-	c := newCollector(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+	c := newCollector(t, func(w http.ResponseWriter, r *http.Request, n int) {
+		if n == 1 {
+			close(collectorEntered)
+		}
 		select {
 		case <-hold:
 		case <-r.Context().Done():
@@ -819,11 +823,14 @@ func TestEnqueueDoesNotBlockOnSlowLogSink(t *testing.T) {
 	opts := testOptions(c.srv.URL)
 	opts.QueueSize = 1
 	opts.BatchSize = 1
+	opts.Timeout = 10 * time.Second
 	opts.Logger = slog.New(h)
 	e := newTestExporter(t, opts)
 	e.Enqueue(Span{TraceID: strings.Repeat("a", 32), SpanID: strings.Repeat("b", 16)})
-	for c.requests() == 0 {
-		time.Sleep(time.Millisecond)
+	select {
+	case <-collectorEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("collector did not receive the initial span batch")
 	}
 	e.Enqueue(Span{TraceID: strings.Repeat("a", 32), SpanID: strings.Repeat("b", 16)})
 

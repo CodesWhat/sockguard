@@ -4,25 +4,16 @@ import (
 	"bytes"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-// TestBridgeBackpressureSlowClientReaderResponseCapStillEnforced covers the
-// "fast-writing daemon, slow-reading client" direction of this package's
-// #185 Phase 6 backpressure requirement: the daemon writes far more than
-// Limits.MaxMessageBytes as fast as it can, while the test drains the
-// response a few bytes at a time with a deliberate delay between reads —
-// slower than the daemon can produce data. Two things must both hold
-// regardless of that speed mismatch: the response size cap still trips
-// (RESOURCE_EXHAUSTED), and the TOTAL bytes ever delivered to the slow
-// reader never exceeds the cap by more than limitedReadCloser's documented
-// one-byte sentinel margin — i.e. sockguard never buffers the daemon's
-// full, oversized response internally waiting for the slow client to catch
-// up. This is the "assert bounded memory via the existing caps rather than
-// measuring heap precisely" the task calls for.
+// TestBridgeBackpressureSlowClientReaderResponseCapStillEnforced checks that
+// the HTTP/2 response delivers exactly the cap when the daemon writes an
+// oversized response and the client reads slowly.
 func TestBridgeBackpressureSlowClientReaderResponseCapStillEnforced(t *testing.T) {
 	limits := DefaultLimits()
 	limits.MaxMessageBytes = 4096 // small, for a fast test
@@ -50,28 +41,55 @@ func TestBridgeBackpressureSlowClientReaderResponseCapStillEnforced(t *testing.T
 	if err != nil {
 		t.Fatalf("RoundTrip: %v", err)
 	}
+	defer func() { _ = resp.Body.Close() }()
 
 	var total int
 	buf := make([]byte, 64)
 	for {
 		n, readErr := resp.Body.Read(buf)
 		total += n
-		if readErr != nil {
+		if readErr == io.EOF {
 			break
 		}
-		// Deliberately slower than the daemon's own write loop above —
-		// forces the daemon (and sockguard's relaying io.Copy) to backpressure
-		// against this reader rather than racing ahead of it.
+		if readErr != nil {
+			t.Fatalf("read response after %d bytes: %v", total, readErr)
+		}
 		time.Sleep(time.Millisecond)
 	}
-	_ = resp.Body.Close()
 
-	if total > int(limits.MaxMessageBytes)+1 {
-		t.Fatalf("slow reader received %d bytes through a %d-byte-capped response, want <= cap+1 — the cap must bound what's ever forwarded even under reader backpressure, not just what's eventually read", total, limits.MaxMessageBytes)
+	if int64(total) != limits.MaxMessageBytes {
+		t.Fatalf("slow reader received %d bytes, want %d", total, limits.MaxMessageBytes)
 	}
 
 	if got := resp.Trailer.Get("Grpc-Status"); got != strconv.Itoa(grpcCodeResourceExhausted) {
 		t.Fatalf("Grpc-Status trailer = %q, want %d (RESOURCE_EXHAUSTED)", got, grpcCodeResourceExhausted)
+	}
+}
+
+func TestBridgeForwardReadsOnlyResponseCapPlusSentinel(t *testing.T) {
+	const capBytes = 4 * 1024
+	const bodyBytes = 20 * 1024
+	body := &io.LimitedReader{R: bytes.NewReader(make([]byte, bodyBytes)), N: bodyBytes}
+	bridge := newUnitTestBridge(t, &fakeClientLeg{resp: &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     make(http.Header),
+		Body:       io.NopCloser(body),
+	}})
+	bridge.limits.MaxMessageBytes = capBytes
+	recorder := httptest.NewRecorder()
+
+	bridge.forward(recorder, newGRPCRequest(t, "/grpc.health.v1.Health/Check", ""), "grpc.health.v1.Health", "Check")
+
+	if got := bodyBytes - body.N; got != capBytes+1 {
+		t.Errorf("read %d upstream body bytes, want %d including the sentinel", got, capBytes+1)
+	}
+	if got := recorder.Body.Len(); got != capBytes {
+		t.Errorf("forwarded %d bytes, want %d", got, capBytes)
+	}
+	result := recorder.Result()
+	defer func() { _ = result.Body.Close() }()
+	if got := result.Trailer.Get("Grpc-Status"); got != strconv.Itoa(grpcCodeResourceExhausted) {
+		t.Errorf("Grpc-Status trailer = %q, want %d (RESOURCE_EXHAUSTED)", got, grpcCodeResourceExhausted)
 	}
 }
 

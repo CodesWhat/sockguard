@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.6.6] - 2027-01-01
+
+### Fixed
+
+- Readiness and `sockguard verify` now report an upstream failure if Docker sends a success status but the response stops early or times out.
+- Probe upstreams in parallel at startup so a slow primary can't use the entire startup timeout before Sockguard tries a healthy fallback.
+- A disconnected client no longer causes another client waiting on the same container inspect to get a 502.
+- Reject configurations where the readiness endpoint would hide the admin policy version on a shared listener.
+- Correct the Cosign installation instructions and check archive checksums only after the signature on the checksum list passes.
+
 ## [3.6.5] - 2026-12-31
 
 ### Fixed

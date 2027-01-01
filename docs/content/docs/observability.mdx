@@ -62,7 +62,7 @@ health:
     interval: 5s      # positive duration; 1s–30s is typical
   readiness:
     enabled: true     # opt-in /ready probe against the Docker API
-    path: /ready      # must differ from health.path, metrics.path, admin.path
+    path: /ready      # keep separate from health, metrics and in-band admin endpoints
     interval: 10s     # positive duration
     timeout: 5s       # positive duration; per-probe deadline
 ```

@@ -70,15 +70,20 @@ func serveOnUnixSocket(t *testing.T, socketPath string, handler http.Handler) {
 // internal/health issues).
 func startFakeDockerDaemon(t *testing.T, socketPath string) {
 	t.Helper()
+	startFakeDockerDaemonWithContainersHandler(t, socketPath, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `[]`)
+	})
+}
+
+func startFakeDockerDaemonWithContainersHandler(t *testing.T, socketPath string, containers http.HandlerFunc) {
+	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/version", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"Components":[{"Name":"Engine","Version":"28.6.0"}],"Version":"28.6.0","ApiVersion":"1.52"}`)
 	})
-	mux.HandleFunc("/containers/json", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `[]`)
-	})
+	mux.HandleFunc("/containers/json", containers)
 	serveOnUnixSocket(t, socketPath, mux)
 }
 
@@ -263,6 +268,24 @@ func TestRunVerifyChecks(t *testing.T) {
 				verifyCheckNameConfig:   verifyStatusOK,
 				verifyCheckNameUpstream: verifyStatusOK,
 				verifyCheckNameListener: verifyStatusFail,
+			},
+			wantOverall: verifyStatusFail,
+			wantErr:     true,
+		},
+		{
+			name: "upstream sends an incomplete response body",
+			setup: func(t *testing.T, env *verifyEnv) string {
+				startFakeDockerDaemonWithContainersHandler(t, env.upstreamSocket, func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Length", "100")
+					_, _ = io.WriteString(w, "[")
+				})
+				startFakeSockguardListener(t, env.listenSocket, http.StatusOK)
+				return baseVerifyConfig(env)
+			},
+			want: map[string]string{
+				verifyCheckNameConfig:   verifyStatusOK,
+				verifyCheckNameUpstream: verifyStatusFail,
+				verifyCheckNameListener: verifyStatusOK,
 			},
 			wantOverall: verifyStatusFail,
 			wantErr:     true,

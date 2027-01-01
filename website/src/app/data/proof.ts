@@ -1,11 +1,11 @@
 // Point-in-time numbers for the hero proof band. These are a snapshot, not
 // live-fetched: refresh them when cutting a release.
 export const PROOF_SNAPSHOT = {
-  checkedAt: "2026-12-31",
+  checkedAt: "2027-01-01",
   stars: "25",
   forks: "5",
-  // Docker Hub pull_count for codeswhat/sockguard, 109,399 on the date above.
-  pulls: "109K",
+  // Docker Hub pull_count for codeswhat/sockguard, 110,976 on the date above.
+  pulls: "110K",
 } as const;
 
 // "6 alternatives compared": Tecnativa, LinuxServer, wollomatic, 11notes, CetusGuard, YorvoGate.

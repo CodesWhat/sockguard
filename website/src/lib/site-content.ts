@@ -851,4 +851,16 @@ export const roadmap: Milestone[] = [
       "Preserves the build's Solve allowance when a call is canceled before forwarding",
     ],
   },
+  {
+    version: "v3.6.6",
+    title: "Readiness and failover",
+    emoji: "🔧",
+    status: "released",
+    items: [
+      "Reports a failed readiness check if Docker stops sending a response before it finishes",
+      "Checks upstreams in parallel so a slow primary doesn't hide a healthy fallback",
+      "Retries a shared inspect when the client that started it disconnects",
+      "Rejects a readiness path that would hide the admin policy version",
+    ],
+  },
 ];
