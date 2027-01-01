@@ -480,7 +480,18 @@ fi
 
   it("checks archive hashes only after verifying the signed list", () => {
     const docs = readFileSync(resolve(repoRoot, "docs/content/docs/verification.mdx"), "utf8");
-    assert.match(docs, /"checksums\.txt" &&\s+sha256sum --check --ignore-missing checksums\.txt/u);
+    const verification = [
+      'cosign verify-blob --bundle "checksums.txt.sigstore.json"',
+      "--certificate-identity-regexp '^https://github.com/CodesWhat/sockguard/.github/workflows/release-from-tag.yml@refs/tags/.+$'",
+      "--certificate-oidc-issuer 'https://token.actions.githubusercontent.com'",
+      '"checksums.txt" &&',
+      "sha256sum --check --ignore-missing checksums.txt",
+    ].join(" ");
+    const commandLines = docs.replaceAll(/\\\n[ \t]+/gu, "").replaceAll(/&&\n[ \t]+/gu, "&& ");
+    assert.ok(
+      commandLines.split("\n").includes(verification),
+      "the checksum example must verify the signed list before checking archive hashes",
+    );
   });
 
   it("documents the v1.7.2 release-asset exception", () => {
