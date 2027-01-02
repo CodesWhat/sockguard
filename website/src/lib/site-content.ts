@@ -863,4 +863,14 @@ export const roadmap: Milestone[] = [
       "Rejects a readiness path that would hide the admin policy version",
     ],
   },
+  {
+    version: "v3.6.7",
+    title: "Swarm address checks",
+    emoji: "🔧",
+    status: "released",
+    items: [
+      "Rejects malformed listen addresses when checking the advertised port",
+      "Rejects embedded control characters in Swarm address lists",
+    ],
+  },
 ];
