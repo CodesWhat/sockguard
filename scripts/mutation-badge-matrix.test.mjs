@@ -139,6 +139,11 @@ describe("quality mutation workflow", () => {
     assert.match(source, /gremlins "\$\{args\[@\]\}" "\$\{PACKAGE\}"/u);
   });
 
+  it("caps memory per mutant test process group", () => {
+    const source = readFileSync(resolve(repoRoot, workflowPath), "utf8");
+    assert.match(source, /args=\(unleash --tags="" --test-memory-limit=1G\)/u);
+  });
+
   it("stores the live mutation report outside the module and uploads it from there", () => {
     const source = readFileSync(resolve(repoRoot, workflowPath), "utf8");
     assert.match(source, /\| tee "\$\{RUNNER_TEMP\}\/mutation-report\.txt"/u);

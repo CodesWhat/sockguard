@@ -135,7 +135,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          args=(unleash --tags="")
+          # Bound each mutant test process group so an allocating loop
+          # records a memory-limit error without taking down the runner.
+          args=(unleash --tags="" --test-memory-limit=1G)
           if [[ -n "$EXCLUDE_FILES" ]]; then
             args+=(--exclude-files "$EXCLUDE_FILES")
           fi
