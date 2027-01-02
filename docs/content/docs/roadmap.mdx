@@ -3,13 +3,17 @@ title: Roadmap
 description: Sockguard releases, current support, and planned work.
 ---
 
-Sockguard v3.6 is the current stable feature line, with v3.6.6 the latest release.
+Sockguard v3.6 is the current stable feature line, with v3.6.7 the latest release.
 It can hold a create that goes past a limit for an operator, force container settings, and limit more of what a client can choose. Read [Upgrading to v3.6](/migration#upgrading-to-v36) before you switch.
 Only the 3.6.x line gets security fixes. The 3.5.x, 3.4.x, 3.3.x, 3.2.x and 3.0.x lines are retired, so upgrade to 3.6.
 
 ## Planned work
 
 No feature release is scheduled yet. Fixes go into the next v3.6 patch, and the [release notes](https://github.com/CodesWhat/sockguard/releases) list what each one changes.
+
+## Shipped in v3.6.7
+
+When Docker uses the listen port for a Swarm node's advertised address, Sockguard checks that port against the advertise list. It now rejects malformed TCP listen addresses instead of assuming the default port. Check your Swarm address lists for embedded control characters before upgrading.
 
 ## Shipped in v3.6.6
 
