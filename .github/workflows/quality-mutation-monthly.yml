@@ -10,16 +10,17 @@ run-name: >-
 # Finds weak assertions, dead code, and refactor candidates.
 #
 # The matrix is every package under app/internal with both source and
-# tests, computed by scripts/ci/mutation-matrix.sh. Filter's three jobs
-# mutate disjoint source files and each run the same package tests. The
-# badge counts reports from the same matrix.
+# tests, computed by scripts/ci/mutation-matrix.sh. Each cmd, config and
+# filter shard mutates a disjoint set of files and runs its package's full
+# tests. The badge counts reports from the same matrix.
 on:
   workflow_dispatch:
     inputs:
       packages:
         description: >-
-          Comma-separated matrix leg names to run (for example route,metrics).
-          Empty runs every leg. A filtered run never publishes the badge.
+          Comma-separated package or leg names (for example cmd,filter-1).
+          A package name runs all its legs. Empty runs every leg.
+          A filtered run never publishes the badge.
         required: false
         default: ''
         type: string
@@ -85,15 +86,13 @@ jobs:
     name: "Quality: Gremlins (${{ matrix.name }})"
     needs: discover
     runs-on: ubuntu-24.04
-    # The unsharded filter package exceeded 180 minutes in run
-    # 47475341124. Shards divide mutations while keeping the same tests.
+    # All three filter shards exceeded 180 minutes in run 53157013194.
+    # The matrix now divides file sets into smaller, balanced shards.
     timeout-minutes: 180
     continue-on-error: true  # advisory — review results, don't block
     strategy:
       fail-fast: false
-      # Same ceiling as quality-fuzz-nightly.yml: keeps the matrix inside
-      # the runner concurrency limit so a leg is never cancelled for lack
-      # of a runner, which would silently shrink the report set.
+      # Leave capacity in the shared runner pool for other workflows.
       max-parallel: 12
       matrix: ${{ fromJSON(needs.discover.outputs.matrix) }}
 
@@ -130,16 +129,17 @@ jobs:
         # instead of walking up for go.mod the way `go build` does. Running
         # it from app/ is what made every shard die in ~1s with "not in a Go
         # module" once the module moved to the root.
-        # shell: bash (rather than the default `bash -e {0}`) is required here:
-        # GitHub's default bash has -e but not -o pipefail, so `| tee` would
-        # report tee's exit code and mask a failing mutation run.
+        # Gremlins snapshots the module around its baseline tests. Keep
+        # the live report outside that tree so it doesn't disable parallel
+        # workers by mistaking tee's output for a file written by a test.
         shell: bash
         run: |
+          set -euo pipefail
           args=(unleash --tags="")
           if [[ -n "$EXCLUDE_FILES" ]]; then
             args+=(--exclude-files "$EXCLUDE_FILES")
           fi
-          gremlins "${args[@]}" "${PACKAGE}" 2>&1 | tee mutation-report.txt
+          gremlins "${args[@]}" "${PACKAGE}" 2>&1 | tee "${RUNNER_TEMP}/mutation-report.txt"
         env:
           GOFLAGS: ""
           PACKAGE: ${{ matrix.package }}
@@ -180,9 +180,9 @@ jobs:
             echo "- Mode: ADVISORY (non-blocking)"
             echo "- Package: ${PACKAGE}"
             echo ""
-            if [ -f mutation-report.txt ]; then
+            if [ -f "${RUNNER_TEMP}/mutation-report.txt" ]; then
               echo '```'
-              tail -20 mutation-report.txt
+              tail -20 "${RUNNER_TEMP}/mutation-report.txt"
               echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
@@ -192,7 +192,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: mutation-report-${{ matrix.name }}-${{ github.run_id }}
-          path: mutation-report.txt
+          path: ${{ runner.temp }}/mutation-report.txt
           if-no-files-found: warn
           retention-days: 30
 

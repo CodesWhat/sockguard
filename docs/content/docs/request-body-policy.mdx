@@ -75,7 +75,7 @@ With a list set, a value the client sends has to be on it:
 
 - The docker CLI sends `ListenAddr: 0.0.0.0:2377` unless you pass `--listen-addr`, so a plain `docker swarm init` or `join` needs that value in `allowed_listen_addrs`.
 - A field you leave out isn't always the daemon's own choice, so set the lists together.
-- A value Sockguard can't read is refused. That includes `host:` with an empty port and brackets around anything but IPv6 in a listen address.
+- A value Sockguard can't read is refused. That includes ASCII control characters, malformed `tcp://` listen addresses, `host:` with an empty port and brackets around anything but IPv6 in a listen address.
 
 What an omitted or empty field falls back to:
 

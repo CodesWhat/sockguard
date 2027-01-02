@@ -36,7 +36,7 @@ describe("quality mutation workflow", () => {
     );
   });
 
-  it("lists every tested app/internal package and splits filter into disjoint jobs", () => {
+  it("lists every tested app/internal package and shards large packages without overlap", () => {
     const out = execFileSync("bash", [resolve(repoRoot, "scripts/ci/mutation-matrix.sh")], {
       encoding: "utf8",
     });
@@ -55,10 +55,7 @@ describe("quality mutation workflow", () => {
     const names = include.map((entry) => entry.name);
     assert.equal(new Set(names).size, names.length, "a matrix job is listed twice");
 
-    // The six packages the badge has always covered can never fall out.
-    for (const name of ["proxy", "config", "httpjson", "logging", "cmd"]) {
-      assert.ok(names.includes(name), `${name} missing from the mutation matrix`);
-    }
+    assert.ok(include.length <= 256, "the matrix exceeds GitHub's job limit");
 
     // Independent derivation of the eligible set: every directory under
     // app/internal, at any depth, with a source file and a test file,
@@ -84,48 +81,70 @@ describe("quality mutation workflow", () => {
     };
     walk("");
 
-    const filterPackage = "./app/internal/filter";
-    const filterJobs = include.filter((entry) => entry.package === filterPackage);
-    assert.deepEqual(
-      filterJobs.map((entry) => entry.name),
-      ["filter-a-f", "filter-g-l", "filter-other"],
-    );
-    const patterns = filterJobs.map((entry) => {
-      assert.ok(entry.exclude_files, `${entry.name} must exclude files assigned to other jobs`);
-      return new RegExp(entry.exclude_files, "u");
-    });
-    const filterFiles = readdirSync(resolve(repoRoot, filterPackage)).filter(
-      (name) => name.endsWith(".go") && !name.endsWith("_test.go"),
-    );
-    for (const name of [...filterFiles, "_future.go", "zz_future.go"]) {
-      const included = patterns.filter((pattern) => !pattern.test(`${filterPackage}/${name}`));
-      assert.equal(included.length, 1, `${name} must be tested in exactly one filter job`);
-    }
-
-    const otherPackages = include.filter((entry) => entry.package !== filterPackage);
-    const byPackage = new Map(otherPackages.map((entry) => [entry.package, entry.name]));
-    assert.equal(byPackage.size, otherPackages.length, "a non-filter package is listed twice");
-
-    const otherEligible = eligible.filter((rel) => rel !== "filter");
+    const byPackage = Map.groupBy(include, (entry) => entry.package);
     assert.deepEqual(
       [...byPackage.keys()].sort(),
-      otherEligible.map((rel) => `./app/internal/${rel}`).sort(),
+      eligible.map((rel) => `./app/internal/${rel}`).sort(),
       "matrix packages differ from the recursively derived eligible set",
     );
-    for (const rel of otherEligible) {
-      assert.equal(
-        byPackage.get(`./app/internal/${rel}`),
-        rel.replaceAll("/", "-"),
-        `${rel} has an unexpected matrix name`,
+
+    for (const rel of ["cmd", "config", "filter", "httpjson", "logging", "proxy"]) {
+      assert.ok(byPackage.has(`./app/internal/${rel}`), `${rel} missing from the matrix`);
+    }
+    const shardCounts = new Map([
+      ["cmd", 6],
+      ["config", 6],
+      ["filter", 12],
+    ]);
+    for (const rel of eligible) {
+      const packagePath = `./app/internal/${rel}`;
+      const packageName = rel.replaceAll("/", "-");
+      const jobs = byPackage.get(packagePath);
+      const count = shardCounts.get(rel);
+      if (!count) {
+        assert.deepEqual(jobs, [{ name: packageName, package: packagePath }]);
+        continue;
+      }
+
+      assert.deepEqual(
+        jobs.map((entry) => entry.name),
+        Array.from({ length: count }, (_, i) => `${packageName}-${i + 1}`),
+      );
+      const patterns = jobs.map((entry) => {
+        assert.ok(entry.exclude_files, `${entry.name} must exclude the other shards' files`);
+        return new RegExp(entry.exclude_files, "u");
+      });
+      const sourceFiles = readdirSync(resolve(repoRoot, packagePath)).filter(
+        (name) => name.endsWith(".go") && !name.endsWith("_test.go"),
+      );
+      const assignedCounts = jobs.map(() => 0);
+      for (const name of sourceFiles) {
+        const matching = patterns.flatMap((pattern, i) =>
+          pattern.test(`/checkout/${packagePath}/${name}`) ? [] : [i],
+        );
+        assert.equal(matching.length, 1, `${rel}/${name} must belong to exactly one shard`);
+        assignedCounts[matching[0]]++;
+      }
+      assert.ok(
+        assignedCounts.every((count) => count > 0),
+        `${rel} has an empty shard`,
       );
     }
   });
 
-  it("passes each filter job's exclusion to Gremlins", () => {
+  it("passes each shard job's exclusion to Gremlins", () => {
     const source = readFileSync(resolve(repoRoot, workflowPath), "utf8");
     assert.match(source, /EXCLUDE_FILES: \$\{\{ matrix\.exclude_files \}\}/u);
     assert.match(source, /args\+=\(--exclude-files "\$EXCLUDE_FILES"\)/u);
     assert.match(source, /gremlins "\$\{args\[@\]\}" "\$\{PACKAGE\}"/u);
+  });
+
+  it("stores the live mutation report outside the module and uploads it from there", () => {
+    const source = readFileSync(resolve(repoRoot, workflowPath), "utf8");
+    assert.match(source, /\| tee "\$\{RUNNER_TEMP\}\/mutation-report\.txt"/u);
+    assert.match(source, /tail -20 "\$\{RUNNER_TEMP\}\/mutation-report\.txt"/u);
+    assert.match(source, /path: \$\{\{ runner\.temp \}\}\/mutation-report\.txt/u);
+    assert.match(source, /reports\/\*\/mutation-report\.txt/u);
   });
 
   it("keeps the write credential out of every job a branch run can reach", () => {
@@ -324,10 +343,13 @@ describe("quality mutation workflow", () => {
     assert.deepEqual(Object.keys(picked), ["include"]);
     assert.deepEqual(picked.include.map((entry) => entry.name).sort(), ["metrics", "route"]);
 
-    // A filter leg keeps its exclude_files so the shard still mutates only its files.
-    const shard = JSON.parse(run("filter-a-f")).include;
-    assert.equal(shard.length, 1);
-    assert.ok(shard[0].exclude_files);
+    const allShards = JSON.parse(run("")).include;
+    const cmdShards = allShards.filter((entry) => entry.package === "./app/internal/cmd");
+    assert.deepEqual(JSON.parse(run("cmd")).include, cmdShards);
+    const filterShard = allShards.find((entry) => entry.name === "filter-1");
+    assert.ok(filterShard.exclude_files);
+    assert.deepEqual(JSON.parse(run("filter-1")).include, [filterShard]);
+    assert.deepEqual(JSON.parse(run("cmd,cmd-1")).include, cmdShards);
 
     assert.throws(
       () =>

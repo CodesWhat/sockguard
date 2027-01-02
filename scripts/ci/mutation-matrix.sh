@@ -3,8 +3,8 @@
 # .github/workflows/quality-mutation-monthly.yml.
 #
 # Every package under app/internal, at any depth, that has both product
-# code (a non-test .go file) and a test file is a matrix leg. Filter is split
-# into three legs with disjoint sets of mutable files. Packages with no tests have
+# code (a non-test .go file) and a test file is included. Large packages
+# are split into legs with disjoint sets of mutable files. Packages with no tests have
 # no covered lines, so Gremlins would report 0 mutants and only pad the
 # report count. Test-fixture packages are excluded by name below: they
 # exist to support other packages' tests, so mutating them is noise.
@@ -72,46 +72,80 @@ fi
 # extra `include` entries. jq -n --arg quotes each field safely; jq -s then
 # wraps the one-entry-per-line stream into the single {"include": [...]}
 # object GitHub reads as the matrix.
+shard_package() {
+  local package_name="$1" package_dir="$2" shard_count="$3" source_file basename lines
+  for source_file in "internal/${package_dir}"/*.go; do
+    case "${source_file}" in *_test.go) continue ;; esac
+    basename="${source_file##*/}"
+    # These names become Gremlins regex alternatives. Escape dots in jq below
+    # and fail loudly on other characters instead of misassigning source files.
+    if [[ ! ${basename} =~ ^[[:alnum:]_.-]+$ ]]; then
+      echo "::error::unsupported mutation shard source name: ${source_file}" >&2
+      return 1
+    fi
+    lines=$(wc -l <"${source_file}")
+    printf '%d\t%s\n' "${lines//[[:space:]]/}" "${basename}"
+  done | jq -R -s -c --arg name "${package_name}" --arg package "./app/internal/${package_dir}" \
+    --argjson shards "${shard_count}" '
+      split("\n") | map(select(length > 0) | split("\t") | {lines: (.[0] | tonumber), file: .[1]})
+      | sort_by([-.lines, .file]) as $files
+      | reduce $files[] as $file (
+          [range([($files | length), $shards] | min) | {index: ., lines: 0, files: []}];
+          (min_by([.lines, .index]).index) as $target
+          | .[$target] |= (.lines += $file.lines | .files += [$file.file])
+        )
+      | .[] | . as $shard
+      | {
+          name: ($name + "-" + (($shard.index + 1) | tostring)),
+          package: $package,
+          exclude_files: (
+            [$files[].file | select(. as $file | $shard.files | index($file) | not) | gsub("[.]"; "[.]")]
+            | if length == 0 then "" else "(^|/)(" + join("|") + ")$" end
+          )
+        }
+    '
+}
+
 entries=""
 for entry_spec in "${names[@]}"; do
   name="${entry_spec%%:*}"
   rel="${entry_spec#*:}"
-  entry=$(jq -n --arg name "${name}" --arg package "./app/internal/${rel}" '{name: $name, package: $package}')
+  # Approximate mutation work with source lines. Largest files are placed first
+  # into the least-loaded shard, with deterministic filename and shard ties.
+  # January's filter legs finished roughly 25–44% of their mutants in 3 hours.
+  # Allow more headroom for filter than for cmd/config, which also lost runners.
+  case "${rel}" in
+    cmd | config) entry=$(shard_package "${name}" "${rel}" 6) ;;
+    filter) entry=$(shard_package "${name}" "${rel}" 12) ;;
+    *)
+      entry=$(jq -n --arg name "${name}" --arg package "./app/internal/${rel}" '{name: $name, package: $package}')
+      ;;
+  esac
   entries="${entries}${entry}"$'\n'
 done
+matrix=$(printf '%s' "${entries}" | jq -c -s '{include: .}')
 
-# Gremlins matches these exclusions against each source path. The basename
-# ranges cover the filter package exactly once, including future filenames.
-matrix=$(printf '%s' "${entries}" | jq -c -s '{
-  include: map(
-    if .name == "filter" then
-      . + {name: "filter-a-f", exclude_files: "(^|/)[^a-f][^/]*[.]go$"},
-      . + {name: "filter-g-l", exclude_files: "(^|/)[^g-l][^/]*[.]go$"},
-      . + {name: "filter-other", exclude_files: "(^|/)[a-l][^/]*[.]go$"}
-    else . end
-  )
-}')
-
-# MUTATION_ONLY is an optional comma-separated list of matrix leg names (for
-# example "route,metrics"). Empty or unset keeps every leg. A name that is not
-# a leg fails the run instead of silently shrinking it to nothing.
+# MUTATION_ONLY is an optional comma-separated list of legs or package
+# names. A package name selects all of its legs, so "cmd" still covers the
+# entire package and "cmd-1" runs just the first shard.
 only="${MUTATION_ONLY:-}"
 only="${only//[[:space:]]/}"
 if [ -n "${only}" ]; then
   wanted=$(printf '%s' "${only}" | jq -R -c 'split(",") | map(select(length > 0))')
-  unknown=$(printf '%s' "${matrix}" | jq -r --argjson wanted "${wanted}" \
-    '[.include[].name] as $have | [$wanted[] | select(. as $n | $have | index($n) | not)] | join(", ")')
-  if [ -n "${unknown}" ]; then
-    available=$(printf '%s' "${matrix}" | jq -r '[.include[].name] | join(", ")')
-    echo "::error::unknown mutation leg(s): ${unknown}. Available legs: ${available}" >&2
-    exit 1
-  fi
   if [ "$(printf '%s' "${wanted}" | jq 'length')" -eq 0 ]; then
     echo "::error::MUTATION_ONLY named no legs" >&2
     exit 1
   fi
-  matrix=$(printf '%s' "${matrix}" | jq -c --argjson wanted "${wanted}" \
-    '.include |= map(select(.name as $n | $wanted | index($n)))')
+  matrix=$(printf '%s' "${matrix}" | jq -c --argjson wanted "${wanted}" '
+    def selectors: [.name, (.package | ltrimstr("./app/internal/") | gsub("/"; "-"))];
+    ([.include[] | selectors[]] | unique) as $available
+    | ($wanted - $available) as $unknown
+    | if ($unknown | length) > 0 then
+        error("unknown mutation leg(s): \($unknown | unique | join(", ")). Available legs and packages: \($available | join(", "))")
+      else
+        .include |= map(select(any(selectors[]; . as $name | $wanted | index($name))))
+      end
+  ')
 fi
 
 printf '%s\n' "${matrix}"

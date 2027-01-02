@@ -3,6 +3,7 @@ package filter
 import (
 	"net"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -110,7 +111,7 @@ func splitSwarmAddr(value string) (swarmAddr, bool) {
 }
 
 func hasSwarmAddrMetacharacter(value string) bool {
-	return strings.ContainsAny(value, "/?#@% \t\r\n")
+	return hasControlChar(value) || strings.ContainsAny(value, "/?#@% ")
 }
 
 // canonicalSwarmHost compares IP addresses as addresses and leaves anything
@@ -137,7 +138,14 @@ func swarmAddrKey(host, port string) (string, bool) {
 // can fail on those, and it then binds the raw text, on a random port when the
 // port is empty.
 func listenHostPort(value string) (string, string, bool) {
-	value = strings.TrimPrefix(value, "tcp://")
+	if rest, ok := strings.CutPrefix(value, "tcp://"); ok {
+		// Docker keeps the raw address on a URL parse error. Only strip
+		// the scheme when Docker can parse it too.
+		if _, err := url.Parse(value); err != nil {
+			return "", "", false
+		}
+		value = rest
+	}
 	addr, ok := splitSwarmAddr(value)
 	if !ok || (addr.hasPort && addr.port == "") || (strings.HasPrefix(value, "[") && !isIPv6(addr.host)) {
 		return "", "", false
