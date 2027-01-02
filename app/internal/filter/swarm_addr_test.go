@@ -127,6 +127,11 @@ func TestSwarmAddressFallbacks(t *testing.T) {
 		body       string
 		init, join verdict
 	}{
+		{
+			name: "malformed TCP listen address cannot supply the advertised port", opts: advertise,
+			body: `{"ListenAddr":"tcp://\u007f"}`,
+			init: verdict{listenHost, "tcp://\x7f"}, join: verdict{listenHost, "tcp://\x7f"},
+		},
 		{name: "CLI default", opts: both, body: `{"ListenAddr":"0.0.0.0:2377"}`},
 		{name: "nothing sent", opts: both, body: `{}`},
 		{
@@ -229,6 +234,12 @@ func TestValidSwarmAllowlistEntries(t *testing.T) {
 		{value: "10.0.0.0/24"},
 		{value: "eth0:a:b"},
 		{value: "two words"},
+		{value: "eth\x00zero"},
+		{value: "eth\x1fzero"},
+		{value: "eth\x7fzero"},
+		{value: "tcp://eth\x7fzero"},
+		{value: "tcp://eth|zero"},
+		{value: "tcp://eth0", listen: true},
 		{value: "0.0.0.0", listen: true},
 		{value: "::", listen: true},
 		{value: "[::]:2377", listen: true},

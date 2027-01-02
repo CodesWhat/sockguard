@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.6.7] - 2027-01-02
+
+### Fixed
+
+- Reject malformed Swarm listen addresses when checking an address allowlist. Sockguard could assume the default port when Docker could not parse the address. Swarm address lists now reject embedded ASCII control characters.
+- Write mutation reports outside the checkout so Gremlins can run tests in parallel. Split the CLI, configuration and request filters into smaller jobs that still run all their package tests.
+
 ## [3.6.6] - 2027-01-01
 
 ### Fixed

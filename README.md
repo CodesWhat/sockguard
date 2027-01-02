@@ -47,7 +47,7 @@ CodesWhat develops and maintains Sockguard at [getsockguard.com](https://www.get
 This is a separate project from [Buildkite's Sockguard](https://github.com/buildkite/sockguard), which was archived in 2021.
 
 > [!NOTE]
-> **v3.6.6 is the latest stable release.** It fixes false readiness reports, missed failover endpoints and 502s when another client disconnects during an inspect. v3.6 can hold a create that goes past a limit for an operator, force container settings, and limit networks, container names and Swarm addresses. Some config files that v3.5 loaded are now refused, so read [Upgrading to v3.6](https://getsockguard.com/docs/migration#upgrading-to-v36) first. Only the 3.6.x line gets security fixes. See [CHANGELOG.md](CHANGELOG.md) for the release notes.
+> **v3.6.7 is the latest stable release.** It fixes how Swarm address checks handle malformed listen addresses. v3.6 can hold a create that goes past a limit for an operator, force container settings, and limit networks, container names and Swarm addresses. Some config files that v3.5 loaded are now refused, so read [Upgrading to v3.6](https://getsockguard.com/docs/migration#upgrading-to-v36) first. Only the 3.6.x line gets security fixes. See [CHANGELOG.md](CHANGELOG.md) for the release notes.
 
 <h2 align="center">Contents</h2>
 
@@ -296,7 +296,7 @@ Most existing socket proxies stop at method/path or regex filtering. Tecnativa g
 | **Upstream Request Timeout** | `upstream.request_timeout` (default `60s`) bounds each request so a hung daemon returns an error, not a hang. Streaming endpoints are exempt. [Docs](https://getsockguard.com/docs/configuration) |
 | **Prometheus Metrics** | Opt-in `/metrics` endpoint with request, deny, latency, throttle, reload and watchdog series. [Docs](https://getsockguard.com/docs/observability) |
 | **Trace/Log Correlation** | Logs the trace ID, parent ID and sampled flag from W3C `traceparent`, with optional OTLP/HTTP span export. [Docs](https://getsockguard.com/docs/observability) |
-| **Battle-Tested** | 96%+ statement coverage, race-detector clean, monthly mutation testing and [nightly fuzzing](https://github.com/CodesWhat/sockguard/blob/main/.github/ci-fuzzers-nightly.json). [Docs](https://getsockguard.com/docs/security#test-evidence) |
+| **Battle-Tested** | 96%+ statement coverage, race-detector clean, monthly mutation testing with smaller jobs for large packages, and [nightly fuzzing](https://github.com/CodesWhat/sockguard/blob/main/.github/ci-fuzzers-nightly.json). [Docs](https://getsockguard.com/docs/security#test-evidence) |
 
 <hr>
 
@@ -469,7 +469,7 @@ The container image is the supported install path; see the [getting-started guid
 Kubernetes users get a Helm chart as a signed OCI artifact for stable releases from the current line, starting with v3.0.0:
 
 ```bash
-helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.6.6
+helm install sockguard oci://ghcr.io/codeswhat/charts/sockguard --version 3.6.7
 ```
 
 See [Helm in the getting-started guide](https://getsockguard.com/docs/getting-started#helm) and [chart verification](https://getsockguard.com/docs/verification#verifying-the-helm-chart).
